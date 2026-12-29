@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+livraison/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.b64
+*-sauvegarde-*.json
+termes-prives.txt

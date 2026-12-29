@@ -1,0 +1,3 @@
+#!/bin/sh
+# Bloque l’envoi si une donnée privée est détectée.
+exec bash tools/check-source.sh
