@@ -143,7 +143,7 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
     val initialDate = remember {
         val date = op?.date
             ?: recurring?.let { it.start.atDay(it.day.coerceAtMost(it.start.lengthOfMonth())) }
-            ?: if (model.month == model.current) LocalDate.now() else model.month.atDay(1)
+            ?: LocalDate.now()
         date.short()
     }
     var date by remember { mutableStateOf(initialDate) }
@@ -215,7 +215,7 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
         ) {
             if (oneMonthOnly) {
                 Text("${op!!.label} — ${op.month.title()}", style = MaterialTheme.typography.titleLarge)
-                Muted("Le montant change pour ce mois uniquement. Le reste se modifie dans l'onglet « Fixes ».")
+                Muted("Le montant change pour ce mois uniquement. Le reste se modifie dans l'onglet « Échéances ».")
                 Field("Montant (€)", amount, { amount = it }, KeyboardType.Decimal, tried && cents == null)
             } else {
                 if (form is Form.New) {

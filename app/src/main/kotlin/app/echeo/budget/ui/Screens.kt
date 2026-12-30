@@ -62,6 +62,7 @@ import app.echeo.budget.Money
 import app.echeo.budget.Operation
 import app.echeo.budget.Recurring
 import app.echeo.budget.monthName
+import app.echeo.budget.short
 import app.echeo.budget.title
 import java.time.format.DateTimeFormatter
 
@@ -183,7 +184,7 @@ fun MonthScreen(model: AppModel, onEdit: (Operation) -> Unit) {
                 item {
                     Panel {
                         Text("Aucune opération ce mois-ci.")
-                        Muted("Ajoutez vos charges et revenus avec le bouton +.")
+                        Muted("Ajoutez vos charges et revenus dans l'onglet « Échéances », avec le bouton +.")
                         if (budget.recurrings.isEmpty() && budget.operations.isEmpty()) {
                             TextButton(onClick = model::loadSample) { Text("Essayer avec des données d'exemple") }
                         }
@@ -294,23 +295,34 @@ private fun GroupTitle(text: String) {
 }
 
 @Composable
-fun FixedScreen(model: AppModel, onEdit: (Recurring) -> Unit) {
+fun ScheduleScreen(model: AppModel, onEdit: (Recurring) -> Unit, onEditOperation: (Operation) -> Unit) {
     val sorted = model.budget.recurrings.sortedWith(compareBy({ it.kind }, { it.day }, { it.label }))
     val fixed = sorted.filter { it.duration == null }
     // Les opérations étalées terminées ne sont plus listées.
     val spread = sorted.filter { r ->
         r.duration != null && r.start.plusMonths(r.duration - 1L) >= model.current
     }
+    // Les ponctuelles d'un seul mois restent listées tant qu'elles ne sont pas pointées.
+    val single = model.budget.operations
+        .filter { it.recurringId == null && !it.pointed && !it.skipped }
+        .sortedBy { it.date }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
-        item { ScreenTitle("Charges et revenus fixes") }
-        if (fixed.isEmpty()) item { Panel { Muted("Ajoutez une opération « Fixe » avec le bouton +.") } }
+        item { ScreenTitle("Échéances") }
+        item { GroupTitle("Fixes") }
+        if (fixed.isEmpty()) item { Panel { Muted("Ajoutez une opération avec le bouton +.") } }
         items(fixed, key = { it.id }) { r ->
             RecurringRow(r, "${r.frequency.label} · le ${r.day}", onEdit)
         }
         if (spread.isNotEmpty()) {
-            item { ScreenTitle("Ponctuels sur plusieurs mois") }
+            item { GroupTitle("Ponctuelles sur plusieurs mois") }
             items(spread, key = { it.id }) { r ->
                 RecurringRow(r, "${r.duration} mois à partir de ${r.start.title().lowercase()} · le ${r.day}", onEdit)
+            }
+        }
+        if (single.isNotEmpty()) {
+            item { GroupTitle("Ponctuelles d'un mois") }
+            items(single, key = { it.id }) { op ->
+                EntryRow(op.label, op.date.short(), op.signedCents) { onEditOperation(op) }
             }
         }
     }
@@ -318,16 +330,21 @@ fun FixedScreen(model: AppModel, onEdit: (Recurring) -> Unit) {
 
 @Composable
 private fun RecurringRow(r: Recurring, detail: String, onEdit: (Recurring) -> Unit) {
+    EntryRow(r.label, detail, if (r.kind == Kind.REVENU) r.amountCents else -r.amountCents) { onEdit(r) }
+}
+
+@Composable
+private fun EntryRow(label: String, detail: String, signedCents: Long, onClick: () -> Unit) {
     val extra = LocalExtra.current
-    Panel(Modifier.clickable { onEdit(r) }) {
+    Panel(Modifier.clickable(onClick = onClick)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(r.label, fontSize = 17.sp)
+                Text(label, fontSize = 17.sp)
                 Muted(detail)
             }
             Text(
-                Money.signed(if (r.kind == Kind.REVENU) r.amountCents else -r.amountCents),
-                color = if (r.kind == Kind.REVENU) extra.income else extra.charge,
+                Money.signed(signedCents),
+                color = if (signedCents >= 0) extra.income else extra.charge,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
             )

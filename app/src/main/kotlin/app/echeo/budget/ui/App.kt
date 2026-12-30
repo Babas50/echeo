@@ -42,7 +42,7 @@ import app.echeo.budget.AppModel
 import app.echeo.budget.MainActivity
 import kotlinx.coroutines.delay
 
-private enum class Tab(val label: String) { MOIS("Mois"), FIXES("Fixes"), BILAN("Bilan"), REGLAGES("Réglages") }
+private enum class Tab(val label: String) { MOIS("Mois"), ECHEANCES("Échéances"), BILAN("Bilan"), REGLAGES("Réglages") }
 
 @Composable
 fun App(model: AppModel, onBiometric: () -> Unit, onLockChanged: () -> Unit) {
@@ -90,7 +90,7 @@ private fun Main(model: AppModel, onLockChanged: () -> Unit) {
                                 Icon(
                                     when (t) {
                                         Tab.MOIS -> Icons.Filled.DateRange
-                                        Tab.FIXES -> Icons.Filled.Refresh
+                                        Tab.ECHEANCES -> Icons.Filled.Refresh
                                         Tab.BILAN -> Icons.Filled.Info
                                         Tab.REGLAGES -> Icons.Filled.Settings
                                     },
@@ -101,12 +101,15 @@ private fun Main(model: AppModel, onLockChanged: () -> Unit) {
                         )
                     }
                 },
-                floatingActionButton = {
-                    FloatingActionButton(
-                        onClick = { form = Form.New },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ) { Icon(Icons.Filled.Add, "Ajouter une opération") }
+                // L'ajout se fait depuis « Échéances » ; l'accueil reste dégagé.
+                floatingActionButton = if (tab != Tab.ECHEANCES) null else {
+                    {
+                        FloatingActionButton(
+                            onClick = { form = Form.New },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) { Icon(Icons.Filled.Add, "Ajouter une opération") }
+                    }
                 },
             )
         },
@@ -114,7 +117,11 @@ private fun Main(model: AppModel, onLockChanged: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.MOIS -> MonthScreen(model) { form = Form.EditOperation(it) }
-                Tab.FIXES -> FixedScreen(model) { form = Form.EditRecurring(it) }
+                Tab.ECHEANCES -> ScheduleScreen(
+                    model,
+                    onEdit = { form = Form.EditRecurring(it) },
+                    onEditOperation = { form = Form.EditOperation(it) },
+                )
                 Tab.BILAN -> SummaryScreen(model)
                 Tab.REGLAGES -> SettingsScreen(model, onLockChanged)
             }

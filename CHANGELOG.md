@@ -1,3 +1,8 @@
+## 1.0.2
+
+- L'onglet « Fixes » devient « Échéances » et liste aussi les ponctuelles à pointer.
+- Le bouton d'ajout se trouve désormais dans « Échéances » ; l'accueil est plus dégagé.
+
 ## 1.0.1
 
 - Icône sur fond bleu dégradé.
