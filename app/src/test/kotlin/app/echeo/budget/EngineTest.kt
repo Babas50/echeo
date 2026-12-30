@@ -102,6 +102,55 @@ class EngineTest {
         assertEquals(b, Codec.decode(Codec.encode(b)))
     }
 
+    @Test fun oldDataReceivesTheNewCategoriesOnce() {
+        val old = budget().let { b ->
+            b.copy(
+                categories = b.categories
+                    .filterNot { it.id in setOf("frais_bancaires", "impots", "epargne") }
+                    .map { if (it.id == "aides") it.copy(name = "Aides") else it },
+            )
+        }
+        val json = org.json.JSONObject(Codec.encode(old)).also { it.remove("categoriesVersion") }.toString()
+        val upgraded = Codec.decode(json)
+        assertTrue(upgraded.categories.any { it.name == "Frais bancaires" })
+        assertTrue(upgraded.categories.any { it.name == "Impôts" })
+        assertTrue(upgraded.categories.any { it.name == "Épargne" })
+        assertEquals("Participation", upgraded.categories.first { it.id == "aides" }.name)
+        val deleted = Engine.deleteCategory(upgraded, "impots")
+        assertTrue(Codec.decode(Codec.encode(deleted)).categories.none { it.id == "impots" })
+    }
+
+    @Test fun spreadChargeStopsAfterItsDuration() {
+        val loan = Recurring("achat", "Achat", 10_000, Kind.CHARGE, "logement", 5, Frequency.MENSUELLE, nov, 3)
+        val b = Engine.saveRecurring(budget(), loan)
+        assertTrue(Engine.operationsOf(b, jan).first { it.recurringId == "achat" }.punctual)
+        assertTrue(Engine.operationsOf(b, feb).none { it.recurringId == "achat" })
+        assertEquals(b, Codec.decode(Codec.encode(b)))
+    }
+
+    @Test fun spreadChargeEnteredLateHasItsPastInstallments() {
+        val start = Engine.rollover(budget(), jan)
+        val loan = Recurring("achat", "Achat", 10_000, Kind.CHARGE, "logement", 5, Frequency.MENSUELLE, nov, 6)
+        val b = Engine.saveRecurring(start, loan)
+        assertEquals(3, Engine.visible(b, jan, jan).count { it.recurringId == "achat" })
+    }
+
+    @Test fun singleOperationCanBeSpreadAndStaysPointed() {
+        val single = Operation("seul", null, nov, 5, "Achat", 10_000, Kind.CHARGE, "logement")
+        var b = Engine.saveOperation(budget(), single)
+        b = Engine.setPointed(b, single, true, nov)
+        val loan = Recurring("achat", "Achat", 10_000, Kind.CHARGE, "logement", 5, Frequency.MENSUELLE, nov, 2)
+        b = Engine.spread(b, Engine.operationsOf(b, nov).first { it.id == "seul" }, loan)
+        assertTrue(Engine.operationsOf(b, nov).none { it.id == "seul" })
+        assertTrue(Engine.operationsOf(b, nov).first { it.recurringId == "achat" }.pointed)
+    }
+
+    @Test fun datesAreTypedInFrenchFormat() {
+        assertEquals(LocalDate.of(2027, 1, 5), parseDate("5/1/2027"))
+        assertEquals(LocalDate.of(2027, 1, 5), parseDate("05012027"))
+        assertNull(parseDate("31/02/2027"))
+    }
+
     @Test fun foreignFileIsRejected() {
         assertThrows(Exception::class.java) { Codec.decode("{\"application\":\"autre\"}") }
     }

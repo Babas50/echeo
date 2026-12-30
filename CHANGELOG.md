@@ -1,3 +1,12 @@
+## 1.0.1
+
+- Icône sur fond bleu dégradé.
+- Nouvelles catégories de charges : Frais bancaires, Impôts, Épargne (et Transport s'il manquait).
+- La catégorie de revenus « Aides » devient « Participation ».
+- Opérations ponctuelles étalées sur plusieurs mois (montant par mois et durée).
+- Fixes et ponctuelles dans deux listes séparées.
+- Date saisie au clavier ou choisie dans un calendrier.
+
 ## 1.0.0
 
 - Première version définitive.

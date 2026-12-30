@@ -22,6 +22,8 @@ data class Recurring(
     val day: Int,
     val frequency: Frequency,
     val start: YearMonth,
+    /** Nombre de mois d'une opération ponctuelle étalée ; null pour une opération fixe. */
+    val duration: Int? = null,
 )
 
 data class Operation(
@@ -37,6 +39,7 @@ data class Operation(
     val pointedIn: YearMonth? = null,
     val overridden: Boolean = false,
     val skipped: Boolean = false,
+    val punctual: Boolean = recurringId == null,
 ) {
     val pointed get() = pointedIn != null
     val date: LocalDate get() = month.atDay(day.coerceIn(1, month.lengthOfMonth()))
@@ -65,9 +68,12 @@ fun defaultCategories(): List<Category> = listOf(
     Category("abonnements", "Abonnements", Kind.CHARGE, 3),
     Category("sante", "Santé", Kind.CHARGE, 4),
     Category("transport", "Transport", Kind.CHARGE, 5),
+    Category("frais_bancaires", "Frais bancaires", Kind.CHARGE, 6),
+    Category("impots", "Impôts", Kind.CHARGE, 2),
+    Category("epargne", "Épargne", Kind.CHARGE, 4),
     Category(OTHER_CHARGE, "Autre", Kind.CHARGE, 7),
     Category("salaire", "Salaire", Kind.REVENU, 4),
-    Category("aides", "Aides", Kind.REVENU, 1),
+    Category("aides", "Participation", Kind.REVENU, 1),
     Category("remboursements", "Remboursements", Kind.REVENU, 5),
     Category(OTHER_INCOME, "Autre", Kind.REVENU, 7),
 )

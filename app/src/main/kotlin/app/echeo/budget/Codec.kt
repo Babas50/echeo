@@ -8,11 +8,15 @@ import java.time.YearMonth
 /** Format des données enregistrées et des sauvegardes. */
 object Codec {
     private const val FORMAT = 1
+    /** Version de la liste de catégories de départ. */
+    private const val CATEGORIES_VERSION = 2
+    private val ADDED_IN_2 = setOf("frais_bancaires", "impots", "transport", "epargne")
     private const val MAX_AMOUNT = 100_000_000_000L
 
     fun encode(b: Budget): String = JSONObject()
         .put("application", "echeo")
         .put("format", FORMAT)
+        .put("categoriesVersion", CATEGORIES_VERSION)
         .put("balanceCents", b.balanceCents)
         .put("balanceDate", b.balanceDate?.toString())
         .put("generatedThrough", b.generatedThrough.toString())
@@ -22,14 +26,14 @@ object Codec {
         .put("recurrings", JSONArray(b.recurrings.map {
             JSONObject().put("id", it.id).put("label", it.label).put("amountCents", it.amountCents)
                 .put("kind", it.kind.name).put("categoryId", it.categoryId).put("day", it.day)
-                .put("frequency", it.frequency.name).put("start", it.start.toString())
+                .put("frequency", it.frequency.name).put("start", it.start.toString()).put("duration", it.duration)
         }))
         .put("operations", JSONArray(b.operations.map {
             JSONObject().put("id", it.id).put("recurringId", it.recurringId).put("month", it.month.toString())
                 .put("day", it.day).put("label", it.label).put("amountCents", it.amountCents)
                 .put("kind", it.kind.name).put("categoryId", it.categoryId)
                 .put("pointedIn", it.pointedIn?.toString()).put("overridden", it.overridden)
-                .put("skipped", it.skipped)
+                .put("skipped", it.skipped).put("punctual", it.punctual)
         }))
         .toString()
 
@@ -39,9 +43,11 @@ object Codec {
         require(root.getString("application") == "echeo") { "Ce fichier n'est pas une sauvegarde Échéo." }
         require(root.getInt("format") == FORMAT) { "Sauvegarde créée par une version plus récente." }
 
-        val categories = root.objects("categories").map {
+        val saved = root.objects("categories").map {
             Category(it.getString("id"), it.getString("name"), Kind.valueOf(it.getString("kind")), it.getInt("color"))
         }
+        // Appliquée une seule fois : une catégorie supprimée ensuite ne revient pas.
+        val categories = if (root.optInt("categoriesVersion") >= CATEGORIES_VERSION) saved else upgrade(saved)
         val missing = defaultCategories().filter { d ->
             (d.id == OTHER_CHARGE || d.id == OTHER_INCOME) && categories.none { it.id == d.id }
         }
@@ -50,6 +56,9 @@ object Codec {
                 it.getString("id"), it.getString("label"), it.amount(), Kind.valueOf(it.getString("kind")),
                 it.getString("categoryId"), it.day(), Frequency.valueOf(it.getString("frequency")),
                 YearMonth.parse(it.getString("start")),
+                if (it.isNull("duration")) null else it.getInt("duration").also { n ->
+                    require(n in 1..120) { "Durée hors limites." }
+                },
             )
         }
         val operations = root.objects("operations").map {
@@ -57,6 +66,7 @@ object Codec {
                 it.getString("id"), it.text("recurringId"), YearMonth.parse(it.getString("month")), it.day(),
                 it.getString("label"), it.amount(), Kind.valueOf(it.getString("kind")), it.getString("categoryId"),
                 it.text("pointedIn")?.let(YearMonth::parse), it.getBoolean("overridden"), it.getBoolean("skipped"),
+                it.optBoolean("punctual", it.text("recurringId") == null),
             )
         }
         require(operations.map { it.id }.toSet().size == operations.size) { "Sauvegarde incohérente (doublons)." }
@@ -67,6 +77,18 @@ object Codec {
             YearMonth.parse(root.getString("generatedThrough")), balance,
             root.text("balanceDate")?.let(LocalDate::parse),
         )
+    }
+
+    /** Apporte les nouvelles catégories aux données enregistrées par une version précédente. */
+    private fun upgrade(list: List<Category>): List<Category> {
+        val renamed = list.map { if (it.id == "aides" && it.name == "Aides") it.copy(name = "Participation") else it }
+        val added = defaultCategories().filter { new ->
+            new.id in ADDED_IN_2 && renamed.none {
+                it.id == new.id || (it.kind == new.kind && it.name.equals(new.name, ignoreCase = true))
+            }
+        }
+        // « Autre » reste en fin de liste.
+        return (renamed + added).sortedBy { it.id == OTHER_CHARGE || it.id == OTHER_INCOME }
     }
 
     private fun JSONObject.objects(key: String): List<JSONObject> =

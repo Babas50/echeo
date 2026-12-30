@@ -3,6 +3,7 @@ package app.echeo.budget
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -28,3 +29,16 @@ fun YearMonth.title(): String =
     format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.FRANCE)).replaceFirstChar { it.uppercase() }
 
 fun YearMonth.monthName(): String = format(DateTimeFormatter.ofPattern("LLLL", Locale.FRANCE))
+
+/** Accepte « 05/01/2027 », « 5/1/2027 » ou « 05012027 » ; null si la date n'existe pas. */
+fun parseDate(input: String): LocalDate? {
+    val clean = input.trim()
+    val match = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{4})").matchEntire(clean)
+        ?: Regex("(\\d{2})(\\d{2})(\\d{4})").matchEntire(clean)
+        ?: return null
+    val (day, month, year) = match.destructured
+    if (year.toInt() !in 2000..2100) return null
+    return runCatching { LocalDate.of(year.toInt(), month.toInt(), day.toInt()) }.getOrNull()
+}
+
+fun LocalDate.short(): String = format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))

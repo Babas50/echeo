@@ -60,6 +60,7 @@ import app.echeo.budget.Engine
 import app.echeo.budget.Kind
 import app.echeo.budget.Money
 import app.echeo.budget.Operation
+import app.echeo.budget.Recurring
 import app.echeo.budget.monthName
 import app.echeo.budget.title
 import java.time.format.DateTimeFormatter
@@ -190,7 +191,13 @@ fun MonthScreen(model: AppModel, onEdit: (Operation) -> Unit) {
                 }
             } else {
                 item { Muted("À pointer (${pending.size})", Modifier.padding(start = 24.dp, top = 8.dp, bottom = 2.dp)) }
-                items(pending, key = { it.id }) { OperationRow(model, it, onEdit) }
+                val (punctual, fixed) = pending.partition { it.punctual }
+                listOf("Fixes" to fixed, "Ponctuelles" to punctual).forEach { (title, list) ->
+                    if (list.isNotEmpty()) {
+                        item(key = title) { GroupTitle("$title (${list.size})") }
+                        items(list, key = { it.id }) { OperationRow(model, it, onEdit) }
+                    }
+                }
                 item {
                     TextButton(onClick = { showPointed = !showPointed }, modifier = Modifier.padding(start = 12.dp)) {
                         Text("Pointées (${pointed.size}) ${if (showPointed) "▴" else "▾"}")
@@ -240,7 +247,9 @@ private fun OperationRow(model: AppModel, op: Operation, onEdit: (Operation) -> 
                                 color = if (op.pointed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                             )
                             val carried = if (op.month < model.month) "Report de ${op.month.monthName()} · " else ""
-                            Muted("$carried${category?.name ?: "Autre"} · ${op.day.coerceAtMost(op.month.lengthOfMonth())}")
+                            val series = model.budget.recurrings.firstOrNull { it.id == op.recurringId && it.duration != null }
+                            val rank = series?.let { " · ${Engine.installment(it, op.month)}/${it.duration}" }.orEmpty()
+                            Muted("$carried${category?.name ?: "Autre"} · ${op.day.coerceAtMost(op.month.lengthOfMonth())}$rank")
                         }
                         Text(
                             Money.signed(op.signedCents),
@@ -274,27 +283,54 @@ private fun CheckCircle(checked: Boolean, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun FixedScreen(model: AppModel, onEdit: (app.echeo.budget.Recurring) -> Unit) {
-    val extra = LocalExtra.current
-    val list = model.budget.recurrings.sortedWith(compareBy({ it.kind }, { it.day }, { it.label }))
+private fun GroupTitle(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 24.dp, top = 8.dp, bottom = 2.dp),
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+fun FixedScreen(model: AppModel, onEdit: (Recurring) -> Unit) {
+    val sorted = model.budget.recurrings.sortedWith(compareBy({ it.kind }, { it.day }, { it.label }))
+    val fixed = sorted.filter { it.duration == null }
+    // Les opérations étalées terminées ne sont plus listées.
+    val spread = sorted.filter { r ->
+        r.duration != null && r.start.plusMonths(r.duration - 1L) >= model.current
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
         item { ScreenTitle("Charges et revenus fixes") }
-        if (list.isEmpty()) item { Panel { Muted("Ajoutez une opération « Fixe » avec le bouton +.") } }
-        items(list, key = { it.id }) { r ->
-            Panel(Modifier.clickable { onEdit(r) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.label, fontSize = 17.sp)
-                        Muted("${r.frequency.label} · le ${r.day}")
-                    }
-                    Text(
-                        Money.signed(if (r.kind == Kind.REVENU) r.amountCents else -r.amountCents),
-                        color = if (r.kind == Kind.REVENU) extra.income else extra.charge,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+        if (fixed.isEmpty()) item { Panel { Muted("Ajoutez une opération « Fixe » avec le bouton +.") } }
+        items(fixed, key = { it.id }) { r ->
+            RecurringRow(r, "${r.frequency.label} · le ${r.day}", onEdit)
+        }
+        if (spread.isNotEmpty()) {
+            item { ScreenTitle("Ponctuels sur plusieurs mois") }
+            items(spread, key = { it.id }) { r ->
+                RecurringRow(r, "${r.duration} mois à partir de ${r.start.title().lowercase()} · le ${r.day}", onEdit)
             }
+        }
+    }
+}
+
+@Composable
+private fun RecurringRow(r: Recurring, detail: String, onEdit: (Recurring) -> Unit) {
+    val extra = LocalExtra.current
+    Panel(Modifier.clickable { onEdit(r) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(r.label, fontSize = 17.sp)
+                Muted(detail)
+            }
+            Text(
+                Money.signed(if (r.kind == Kind.REVENU) r.amountCents else -r.amountCents),
+                color = if (r.kind == Kind.REVENU) extra.income else extra.charge,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }

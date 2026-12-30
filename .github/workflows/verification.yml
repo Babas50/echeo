@@ -1,0 +1,22 @@
+name: Vérification
+
+# Compile et teste chaque envoi, sans clé de signature et sans rien publier.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: bash gradlew --no-daemon testDebugUnitTest assembleDebug

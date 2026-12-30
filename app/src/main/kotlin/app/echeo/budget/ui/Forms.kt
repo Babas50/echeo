@@ -16,7 +16,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -45,20 +52,19 @@ import app.echeo.budget.Kind
 import app.echeo.budget.Money
 import app.echeo.budget.Operation
 import app.echeo.budget.Recurring
+import app.echeo.budget.parseDate
+import app.echeo.budget.short
 import app.echeo.budget.title
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneOffset
 
 sealed interface Form {
     data object New : Form
     data class EditOperation(val op: Operation) : Form
     data class EditRecurring(val recurring: Recurring) : Form
 }
-
-private val dateFormat = DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT)
-
-private fun parseDate(text: String): LocalDate? = runCatching { LocalDate.parse(text.trim(), dateFormat) }
-    .getOrNull()?.takeIf { it.year in 2000..2100 }
 
 @Composable
 fun Field(
@@ -79,6 +85,47 @@ fun Field(
     )
 }
 
+/** Date saisie au clavier ou choisie dans un calendrier. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateField(label: String, value: String, onChange: (String) -> Unit, error: Boolean) {
+    var picking by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = { typed -> onChange(typed.filter { it.isDigit() || it == '/' }.take(10)) },
+        label = { Text(label) },
+        placeholder = { Text("jj/mm/aaaa") },
+        singleLine = true,
+        isError = error,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        trailingIcon = {
+            IconButton(onClick = { picking = true }) { Icon(Icons.Filled.DateRange, "Ouvrir le calendrier") }
+        },
+        supportingText = { Text("jj/mm/aaaa, ou le calendrier") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (picking) {
+        // Le calendrier de Material travaille en millisecondes à minuit UTC.
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = parseDate(value)?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let {
+                        onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().short())
+                    }
+                    picking = false
+                }) { Text("Choisir") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Annuler") } },
+        ) {
+            DatePicker(state)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
@@ -86,26 +133,29 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
     val recurring = (form as? Form.EditRecurring)?.recurring
     val oneMonthOnly = op?.recurringId != null
 
-    var fixed by remember { mutableStateOf(recurring != null) }
+    var fixed by remember { mutableStateOf(recurring != null && recurring.duration == null) }
     var kind by remember { mutableStateOf(op?.kind ?: recurring?.kind ?: Kind.CHARGE) }
     var label by remember { mutableStateOf(op?.label ?: recurring?.label ?: "") }
     var amount by remember { mutableStateOf((op?.amountCents ?: recurring?.amountCents)?.let(Money::editable) ?: "") }
     var categoryId by remember { mutableStateOf(op?.categoryId ?: recurring?.categoryId) }
     var frequency by remember { mutableStateOf(recurring?.frequency ?: Frequency.MENSUELLE) }
-    var start by remember { mutableStateOf(recurring?.start ?: maxOf(model.month, model.current)) }
-    var day by remember { mutableStateOf((recurring?.day ?: LocalDate.now().dayOfMonth).toString()) }
-    var date by remember {
-        val initial = op?.date
+    var duration by remember { mutableStateOf((recurring?.duration ?: 1).toString()) }
+    val initialDate = remember {
+        val date = op?.date
+            ?: recurring?.let { it.start.atDay(it.day.coerceAtMost(it.start.lengthOfMonth())) }
             ?: if (model.month == model.current) LocalDate.now() else model.month.atDay(1)
-        mutableStateOf(initial.format(dateFormat))
+        date.short()
     }
+    var date by remember { mutableStateOf(initialDate) }
     var tried by remember { mutableStateOf(false) }
     var newCategory by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val cents = Money.parse(amount)?.takeIf { it > 0 }
-    val dayNumber = day.toIntOrNull()?.takeIf { it in 1..31 }
     val parsedDate = parseDate(date)
+    val months = duration.toIntOrNull()?.takeIf { it in 1..120 }
+    // La première échéance d'une opération fixe ne peut pas être déplacée dans le passé.
+    val dateTooOld = fixed && date != initialDate && parsedDate != null && YearMonth.from(parsedDate) < model.current
     val categories = model.budget.categories.filter { it.kind == kind }
     val selected = categories.firstOrNull { it.id == categoryId } ?: categories.first()
 
@@ -114,28 +164,46 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
         if (cents == null || (!oneMonthOnly && label.isBlank())) return
         if (oneMonthOnly) {
             model.update(Engine.saveOperation(model.budget, op!!.copy(amountCents = cents)))
-        } else if (fixed) {
-            val d = dayNumber ?: return
+            onClose()
+            return
+        }
+        val d = parsedDate ?: return
+        val month = YearMonth.from(d)
+        if (fixed) {
+            if (dateTooOld) return
+            // Date inchangée : on garde le jour prévu, même s'il dépasse la fin du mois affiché.
+            val day = if (recurring != null && date == initialDate) recurring.day else d.dayOfMonth
             model.update(
                 Engine.saveRecurring(
                     model.budget,
-                    Recurring(recurring?.id ?: model.newId(), label.trim(), cents, kind, selected.id, d, frequency, start),
+                    Recurring(recurring?.id ?: model.newId(), label.trim(), cents, kind, selected.id, day, frequency, month),
                 ),
             )
         } else {
-            val d = parsedDate ?: return
-            val base = op ?: Operation(
-                model.newId(), null, java.time.YearMonth.from(d), d.dayOfMonth, "", 0, kind, selected.id,
+            val n = months ?: return
+            val spread = Recurring(
+                recurring?.id ?: model.newId(), label.trim(), cents, kind, selected.id, d.dayOfMonth,
+                Frequency.MENSUELLE, month, n,
             )
-            model.update(
-                Engine.saveOperation(
-                    model.budget,
-                    base.copy(
-                        month = java.time.YearMonth.from(d), day = d.dayOfMonth, label = label.trim(),
-                        amountCents = cents, kind = kind, categoryId = selected.id,
+            if (recurring != null) {
+                model.update(Engine.saveRecurring(model.budget, spread))
+            } else if (n > 1) {
+                model.update(
+                    if (op == null) Engine.saveRecurring(model.budget, spread)
+                    else Engine.spread(model.budget, op, spread),
+                )
+            } else {
+                val base = op ?: Operation(model.newId(), null, month, d.dayOfMonth, "", 0, kind, selected.id)
+                model.update(
+                    Engine.saveOperation(
+                        model.budget,
+                        base.copy(
+                            month = month, day = d.dayOfMonth, label = label.trim(),
+                            amountCents = cents, kind = kind, categoryId = selected.id,
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         }
         onClose()
     }
@@ -147,7 +215,7 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
         ) {
             if (oneMonthOnly) {
                 Text("${op!!.label} — ${op.month.title()}", style = MaterialTheme.typography.titleLarge)
-                Muted("Le montant change pour ce mois uniquement. Le reste se modifie dans « Fixes ».")
+                Muted("Le montant change pour ce mois uniquement. Le reste se modifie dans l'onglet « Fixes ».")
                 Field("Montant (€)", amount, { amount = it }, KeyboardType.Decimal, tried && cents == null)
             } else {
                 if (form is Form.New) {
@@ -161,7 +229,10 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
                     FilterChip(kind == Kind.REVENU, { kind = Kind.REVENU }, { Text("+ Revenu") })
                 }
                 Field("Libellé", label, { label = it }, error = tried && label.isBlank())
-                Field("Montant (€)", amount, { amount = it }, KeyboardType.Decimal, tried && cents == null)
+                Field(
+                    if (!fixed && (months ?: 1) > 1) "Montant par mois (€)" else "Montant (€)",
+                    amount, { amount = it }, KeyboardType.Decimal, tried && cents == null,
+                )
                 Muted("Catégorie")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     categories.forEach { c ->
@@ -179,15 +250,20 @@ fun FormSheet(model: AppModel, form: Form, onClose: () -> Unit) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Frequency.entries.forEach { f -> FilterChip(f == frequency, { frequency = f }, { Text(f.label) }) }
                     }
-                    Field("Jour prévu (1 à 31)", day, { day = it }, KeyboardType.Number, tried && dayNumber == null)
-                    Muted(if (recurring == null) "Première échéance" else "Mois de départ")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { start = start.minusMonths(1) }, enabled = start > model.current) { Text("‹") }
-                        Text(start.title(), Modifier.padding(top = 12.dp))
-                        TextButton(onClick = { start = start.plusMonths(1) }) { Text("›") }
-                    }
+                    DateField("Première échéance", date, { date = it }, tried && (parsedDate == null || dateTooOld))
+                    if (dateTooOld) Muted("Choisissez une date à partir du mois en cours.")
                 } else {
-                    Field("Date (jj/mm/aaaa)", date, { date = it }, KeyboardType.Text, tried && parsedDate == null)
+                    DateField(
+                        if ((months ?: 1) > 1) "Date de la première échéance" else "Date",
+                        date, { date = it }, tried && parsedDate == null,
+                    )
+                    Field(
+                        "Durée (nombre de mois)", duration, { duration = it.filter(Char::isDigit).take(3) },
+                        KeyboardType.Number, tried && months == null,
+                    )
+                    if (cents != null && months != null && months > 1) {
+                        Muted("Total : ${Money.format(cents * months)} sur $months mois.")
+                    }
                 }
             }
             Button(onClick = ::save, modifier = Modifier.fillMaxWidth()) { Text("Enregistrer") }

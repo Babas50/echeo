@@ -13,8 +13,14 @@ import java.time.temporal.ChronoUnit
  */
 object Engine {
 
-    fun occursIn(r: Recurring, month: YearMonth): Boolean =
-        month >= r.start && ChronoUnit.MONTHS.between(r.start, month) % r.frequency.months == 0L
+    fun occursIn(r: Recurring, month: YearMonth): Boolean {
+        if (month < r.start) return false
+        val elapsed = ChronoUnit.MONTHS.between(r.start, month)
+        return elapsed % r.frequency.months == 0L && (r.duration == null || elapsed < r.duration)
+    }
+
+    /** Rang de l'échéance dans la durée d'une opération étalée, à partir de 1. */
+    fun installment(r: Recurring, month: YearMonth): Int = ChronoUnit.MONTHS.between(r.start, month).toInt() + 1
 
     private fun instance(r: Recurring, month: YearMonth) = Operation(
         id = "${r.id}@$month",
@@ -25,6 +31,7 @@ object Engine {
         amountCents = r.amountCents,
         kind = r.kind,
         categoryId = r.categoryId,
+        punctual = r.duration != null,
     )
 
     /** Toutes les opérations du mois, y compris celles marquées comme supprimées. */
@@ -118,10 +125,26 @@ object Engine {
             }
         }.toMutableList()
 
+        // Une opération étalée saisie avec une date passée a déjà des échéances dues.
+        if (isNew && r.duration != null) {
+            var month = r.start
+            while (month < current) {
+                if (occursIn(r, month)) operations += instance(r, month)
+                month = month.plusMonths(1)
+            }
+        }
         if (occursIn(r, current) && operations.none { it.id == "${r.id}@$current" }) {
             operations += instance(r, current)
         }
         return b.copy(recurrings = recurrings, operations = operations)
+    }
+
+    /** Transforme une opération ponctuelle simple en opération étalée sur plusieurs mois. */
+    fun spread(b: Budget, op: Operation, r: Recurring): Budget {
+        val saved = saveRecurring(deleteOperation(b, op), r)
+        if (op.pointedIn == null) return saved
+        val first = operationsOf(saved, r.start).firstOrNull { it.recurringId == r.id } ?: return saved
+        return store(saved, first.copy(pointedIn = op.pointedIn))
     }
 
     /** Supprime le modèle et ses échéances non pointées à partir du mois en cours. */
