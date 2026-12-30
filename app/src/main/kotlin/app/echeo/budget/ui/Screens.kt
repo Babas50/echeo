@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -352,12 +353,51 @@ private fun EntryRow(label: String, detail: String, signedCents: Long, onClick: 
     }
 }
 
+/** Deux barres à la même échelle, puis la différence entre revenus et charges. */
+@Composable
+private fun IncomeVersusCharges(income: Long, charges: Long) {
+    val extra = LocalExtra.current
+    val largest = maxOf(income, charges)
+    val difference = income - charges
+    Panel {
+        AmountBar("Revenus", Money.signed(income), income, largest, extra.income)
+        AmountBar("Charges", Money.signed(-charges), charges, largest, extra.charge)
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Différence", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(
+                Money.signed(difference),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (difference < 0) extra.charge else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AmountBar(label: String, value: String, cents: Long, largest: Long, color: Color) {
+    val shape = RoundedCornerShape(7.dp)
+    AmountLine(label, value, color)
+    Box(Modifier.fillMaxWidth().padding(bottom = 6.dp).height(14.dp).background(MaterialTheme.colorScheme.surfaceVariant, shape)) {
+        if (cents > 0) {
+            Box(Modifier.fillMaxWidth(cents.toFloat() / largest).height(14.dp).background(color, shape))
+        }
+    }
+}
+
 @Composable
 fun SummaryScreen(model: AppModel) {
     val ops = Engine.visible(model.budget, model.month, model.current)
     Column {
         MonthHeader(model)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
+            item {
+                IncomeVersusCharges(
+                    ops.filter { it.kind == Kind.REVENU }.sumOf { it.amountCents },
+                    ops.filter { it.kind == Kind.CHARGE }.sumOf { it.amountCents },
+                )
+            }
             listOf(Kind.CHARGE to "Charges", Kind.REVENU to "Revenus").forEach { (kind, title) ->
                 item {
                     val slices = Engine.breakdown(model.budget, ops, kind, max = 100)

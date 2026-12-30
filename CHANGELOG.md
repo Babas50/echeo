@@ -1,3 +1,7 @@
+## 1.0.3
+
+- Bilan : graphique des revenus et des charges, avec la différence.
+
 ## 1.0.2
 
 - L'onglet « Fixes » devient « Échéances » et liste aussi les ponctuelles à pointer.
